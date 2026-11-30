@@ -12,7 +12,9 @@ Validate the database's region, backup terms and access policy. Use a dedicated 
 
 ## Retention and restoration
 
-The scheduled task removes raw observations and period membership older than 90 days before attempting aggregation, so an aggregation read or write failure cannot defer expiry. Public aggregate rows contain no identifiers. D1 backup/recovery history can retain deleted data for up to a further 30 days; disclose the actual configured/provider retention.
+The scheduled task removes raw observations and period membership older than 90 days before attempting aggregation, so an aggregation read or write failure cannot defer expiry. Public aggregate rows contain no identifiers. Private census rows are stored in a dedicated EU-jurisdiction D1 database; active D1 recovery history (Time Travel) retains deleted data for 7 days on the current Workers Free plan (up to 30 days if upgraded to Workers Paid).
+
+Cloudflare, Inc. delivers and protects the endpoint under the [Cloudflare Customer DPA](https://www.cloudflare.com/cloudflare-customer-dpa/) (EU Standard Contractual Clauses and Data Privacy Framework certifications). Edge security and traffic analytics metadata (including client IP and derived geolocation/ASN) may be processed globally and retained by Cloudflare for up to 31 days; request bodies are not stored in edge analytics, Worker observability logging is disabled, and no Logpush job exports this route. Privacy and deletion requests are handled via `team@pipelineframework.org`.
 
 Before restoring any backup, securely export the current privacy-deletion tombstones and record any withdrawn public releases. Restore into a private environment with `INGESTION_ENABLED=false` and `PUBLIC_STATISTICS_ENABLED=false`. Verify both settings on the active Worker and wait for any scheduled run started with statistics enabled to finish before restoring its database. Cron still runs expiry and deletion cleanup with both flags off.
 
