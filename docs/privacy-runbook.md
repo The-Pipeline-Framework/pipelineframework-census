@@ -40,12 +40,12 @@ Weekly materialisation requires `PUBLIC_STATISTICS_ENABLED=true` and `PUBLIC_WEE
 
 The weekly job takes the latest accepted daily sample per installation and application instance. It rounds counts to tens. A week with fewer than 20 contributing installations has no counts. If any occupied bin has fewer than 20 distinct contributing installations, the entire dimension is suppressed. The job reads at most 5,001 observations to detect and reject a week above the 5,000-row processing limit. An oversized week remains missing until an operator reviews the failure.
 
-After rollout approval, run the reviewed read-only query against the confirmed dedicated database. The query selects only the weekly public statistics table. Use a new output path for each export.
+After rollout approval, run the reviewed read-only query against the confirmed dedicated database. The query selects only the weekly public statistics table. Pass the SQL via `--command` rather than `--file` (on Wrangler 4, `--remote --file` uses D1's SQL import upload path instead of returning `SELECT` rows). Use a new output path for each export.
 
 ```sh
 export_dir=$(mktemp -d)
 WRANGLER_SEND_METRICS=false npx wrangler d1 execute census --remote \
-  --file scripts/select-public-usage.sql --json > "$export_dir/wrangler.json"
+  --command "$(cat scripts/select-public-usage.sql)" --json > "$export_dir/wrangler.json"
 node scripts/export-public-usage.js "$export_dir/wrangler.json" "$export_dir/usage-v1.json"
 ```
 
