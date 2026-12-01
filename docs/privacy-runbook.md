@@ -12,7 +12,9 @@ Validate the database's region, backup terms and access policy. Use a dedicated 
 
 ## Retention and restoration
 
-The scheduled task removes raw observations and period membership older than 90 days before attempting aggregation, so an aggregation read or write failure cannot defer expiry. Public aggregate rows contain no identifiers. D1 backup/recovery history can retain deleted data for up to a further 30 days; disclose the actual configured/provider retention.
+The scheduled task removes raw observations and period membership older than 90 days before attempting aggregation, so an aggregation read or write failure cannot defer expiry. Public aggregate rows contain no identifiers. Private census rows are stored in a dedicated EU-jurisdiction D1 database; active D1 recovery history (Time Travel) retains deleted data for 7 days on the current Workers Free plan (up to 30 days if upgraded to Workers Paid).
+
+Cloudflare, Inc. delivers and protects the endpoint under the [Cloudflare Customer DPA](https://www.cloudflare.com/cloudflare-customer-dpa/) (EU Standard Contractual Clauses and Data Privacy Framework certifications). Edge security and traffic analytics metadata (including client IP and derived geolocation/ASN) may be processed globally and retained by Cloudflare for up to 31 days; request bodies are not stored in edge analytics, Worker observability logging is disabled, and no Logpush job exports this route. Privacy and deletion requests are handled via `team@pipelineframework.org`.
 
 Before restoring any backup, securely export the current privacy-deletion tombstones and record any withdrawn public releases. Restore into a private environment with `INGESTION_ENABLED=false` and `PUBLIC_STATISTICS_ENABLED=false`. Verify both settings on the active Worker and wait for any scheduled run started with statistics enabled to finish before restoring its database. Cron still runs expiry and deletion cleanup with both flags off.
 
@@ -40,12 +42,12 @@ Weekly materialisation requires `PUBLIC_STATISTICS_ENABLED=true` and `PUBLIC_WEE
 
 The weekly job takes the latest accepted daily sample per installation and application instance. It rounds counts to tens. A week with fewer than 20 contributing installations has no counts. If any occupied bin has fewer than 20 distinct contributing installations, the entire dimension is suppressed. The job reads at most 5,001 observations to detect and reject a week above the 5,000-row processing limit. An oversized week remains missing until an operator reviews the failure.
 
-After rollout approval, run the reviewed read-only query against the confirmed dedicated database. The query selects only the weekly public statistics table. Use a new output path for each export.
+After rollout approval, run the reviewed read-only query against the confirmed dedicated database. The query selects only the weekly public statistics table. Pass the SQL via `--command` rather than `--file` (on Wrangler 4, `--remote --file` uses D1's SQL import upload path instead of returning `SELECT` rows). Use a new output path for each export.
 
 ```sh
 export_dir=$(mktemp -d)
 WRANGLER_SEND_METRICS=false npx wrangler d1 execute census --remote \
-  --file scripts/select-public-usage.sql --json > "$export_dir/wrangler.json"
+  --command "$(cat scripts/select-public-usage.sql)" --json > "$export_dir/wrangler.json"
 node scripts/export-public-usage.js "$export_dir/wrangler.json" "$export_dir/usage-v1.json"
 ```
 
