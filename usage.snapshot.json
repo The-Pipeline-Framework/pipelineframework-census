@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "observation_schema_version": 1,
+  "generated_at": "2026-12-11T15:29:31.007Z",
+  "latest_complete_week": "2026-11-30",
+  "method": "latest-per-instance-utc-iso-week-rounded-10-min-20-installations",
+  "weeks": [
+    {
+      "week_start": "2026-09-14",
+      "status": "missing"
+    },
+    {
+      "week_start": "2026-09-21",
+      "status": "missing"
+    },
+    {
+      "week_start": "2026-09-28",
+      "status": "missing"
+    },
+    {
+      "week_start": "2026-10-05",
+      "status": "missing"
+    },
+    {
+      "week_start": "2026-10-12",
+      "status": "missing"
+    },
+    {
+      "week_start": "2026-10-19",
+      "status": "missing"
+    },
+    {
+      "week_start": "2026-10-26",
+      "status": "missing"
+    },
+    {
+      "week_start": "2026-11-02",
+      "status": "missing"
+    },
+    {
+      "week_start": "2026-11-09",
+      "status": "missing"
+    },
+    {
+      "week_start": "2026-11-16",
+      "status": "missing"
+    },
+    {
+      "week_start": "2026-11-23",
+      "status": "missing"
+    },
+    {
+      "week_start": "2026-11-30",
+      "status": "insufficient_contributors"
+    }
+  ]
+}
