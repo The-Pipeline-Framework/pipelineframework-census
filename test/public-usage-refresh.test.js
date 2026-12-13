@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   hasMaterialUsageChange,
+  isSnapshotDeployed,
   queryPublicWeeklyStatistics,
+  snapshotAssetHash,
   triggerPagesBranchDeployment,
   waitForPublishedSnapshot
 } from '../src/public-usage-refresh.js';
@@ -71,11 +73,12 @@ test('hasMaterialUsageChange ignores generated_at-only churn and detects real we
   );
 });
 
-test('waitForPublishedSnapshot retries until GitHub raw serves the newly pushed snapshot', async () => {
+test('waitForPublishedSnapshot retries HTTP errors and transient fetch rejections until fresh snapshot appears', async () => {
   const expected = { latest_complete_week: '2026-12-07', generated_at: '2026-12-15T05:00:10.000Z' };
   let calls = 0;
   const fakeFetch = async () => {
     calls++;
+    if (calls === 1) throw new TypeError('temporary connection reset');
     const payload = calls < 3
       ? { latest_complete_week: '2026-11-30', generated_at: '2026-12-08T05:00:00.000Z' }
       : expected;
@@ -101,6 +104,31 @@ test('waitForPublishedSnapshot retries until GitHub raw serves the newly pushed 
       sleepImpl: async () => {}
     }),
     /did not propagate/
+  );
+});
+
+test('isSnapshotDeployed checks the content-addressed snapshot asset on the public site', async () => {
+  const snapshot = { latest_complete_week: '2026-11-30', generated_at: '2026-12-11T15:29:31.007Z' };
+  const hash = snapshotAssetHash(snapshot);
+  let requestedUrl;
+  const deployed = await isSnapshotDeployed({
+    snapshot,
+    fetchImpl: async (url, init) => {
+      requestedUrl = url;
+      assert.equal(init.method, 'HEAD');
+      return new Response(null, { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+  });
+  assert.equal(requestedUrl, `https://pipelineframework.org/ecosystem/snapshots/v1-${hash}.json`);
+  assert.equal(deployed, true);
+
+  assert.equal(
+    await isSnapshotDeployed({ snapshot, fetchImpl: async () => new Response(null, { status: 404 }) }),
+    false
+  );
+  assert.equal(
+    await isSnapshotDeployed({ snapshot, fetchImpl: async () => { throw new Error('network'); } }),
+    false
   );
 });
 

@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { buildPublicUsageSnapshot } from '../src/public-usage-export.js';
 import {
   hasMaterialUsageChange,
+  isSnapshotDeployed,
   queryPublicWeeklyStatistics,
   triggerPagesBranchDeployment,
   waitForPublishedSnapshot
@@ -42,15 +43,20 @@ async function runExport(options) {
   const previousPath = options.get('previous');
   const previousRaw = previousPath && existsSync(previousPath) ? readFileSync(previousPath, 'utf8') : '';
   const changed = hasMaterialUsageChange(previousRaw, snapshot);
-  const latestStatus = snapshot.weeks.at(-1)?.status ?? 'unknown';
+  const snapshotToPublish = changed ? snapshot : JSON.parse(previousRaw);
+  const deployNeeded = changed || !(await isSnapshotDeployed({ snapshot: snapshotToPublish }));
+  const latestStatus = snapshotToPublish.weeks.at(-1)?.status ?? 'unknown';
 
-  writeFileSync(outputPath, `${JSON.stringify(snapshot, null, 2)}\n`, { flag: 'wx' });
+  writeFileSync(outputPath, `${JSON.stringify(snapshotToPublish, null, 2)}\n`, { flag: 'wx' });
   writeGithubOutput({
     changed,
-    latest_complete_week: snapshot.latest_complete_week,
+    deploy_needed: deployNeeded,
+    latest_complete_week: snapshotToPublish.latest_complete_week,
     latest_status: latestStatus
   });
-  console.log(`Exported week ${snapshot.latest_complete_week} (status=${latestStatus}, changed=${changed})`);
+  console.log(
+    `Exported week ${snapshotToPublish.latest_complete_week} (status=${latestStatus}, changed=${changed}, deploy_needed=${deployNeeded})`
+  );
 }
 
 async function runWait(options) {

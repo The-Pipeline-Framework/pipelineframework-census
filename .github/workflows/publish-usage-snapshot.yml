@@ -78,11 +78,11 @@ jobs:
           git worktree remove --force "$WORKTREE"
 
       - name: Wait for raw GitHub snapshot propagation
-        if: steps.export.outputs.changed == 'true'
+        if: steps.export.outputs.changed == 'true' || steps.export.outputs.deploy_needed == 'true'
         run: node scripts/refresh-public-usage.js wait --expected "$RUNNER_TEMP/usage.snapshot.json"
 
       - name: Trigger Cloudflare Pages release-docs rebuild
-        if: steps.export.outputs.changed == 'true' || inputs.force_rebuild == true
+        if: steps.export.outputs.deploy_needed == 'true' || inputs.force_rebuild == true
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

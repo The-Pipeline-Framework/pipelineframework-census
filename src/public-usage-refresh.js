@@ -1,9 +1,12 @@
+import { createHash } from 'node:crypto';
+
 const ACCOUNT_ID_RE = /^[a-f0-9]{32}$/i;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PROJECT_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]{1,128}$/;
 const PUBLISHED_SNAPSHOT_URL =
   'https://raw.githubusercontent.com/The-Pipeline-Framework/pipelineframework-census/usage-public/usage.snapshot.json';
+const SITE_SNAPSHOT_BASE_URL = 'https://pipelineframework.org/ecosystem/snapshots';
 
 function requireMatch(value, pattern, label) {
   if (typeof value !== 'string' || !pattern.test(value)) {
@@ -87,25 +90,50 @@ export async function waitForPublishedSnapshot({
   }
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const response = await fetchImpl(url, {
-      redirect: 'error',
-      cache: 'no-store',
-      headers: { 'Cache-Control': 'no-cache' },
-      signal: AbortSignal.timeout(10_000)
-    });
-    if (response.ok) {
-      try {
+    try {
+      const response = await fetchImpl(url, {
+        redirect: 'error',
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache' },
+        signal: AbortSignal.timeout(10_000)
+      });
+      if (response.ok) {
         const live = await response.json();
         if (live?.latest_complete_week === expectedWeek && live?.generated_at === expectedGeneratedAt) {
           return { attempts: attempt, latest_complete_week: expectedWeek, generated_at: expectedGeneratedAt };
         }
-      } catch {
-        // Retry until the published JSON is readable and updated.
       }
+    } catch {
+      // Retry transient network, timeout, or JSON parse failures within the attempt budget.
     }
     if (attempt < maxAttempts) await sleepImpl(intervalMs);
   }
   throw new Error(`Published snapshot did not propagate to ${url} within ${maxAttempts} attempts`);
+}
+
+export function snapshotAssetHash(snapshot) {
+  return createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+}
+
+export async function isSnapshotDeployed({
+  snapshot,
+  baseUrl = SITE_SNAPSHOT_BASE_URL,
+  fetchImpl = fetch
+}) {
+  const hash = snapshotAssetHash(snapshot);
+  const url = `${baseUrl.replace(/\/$/, '')}/v1-${hash}.json`;
+  try {
+    const response = await fetchImpl(url, {
+      method: 'HEAD',
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000)
+    });
+    const contentType = response.headers?.get('content-type') ?? '';
+    return response.ok && contentType.toLowerCase().includes('application/json');
+  } catch {
+    return false;
+  }
 }
 
 export async function triggerPagesBranchDeployment({
