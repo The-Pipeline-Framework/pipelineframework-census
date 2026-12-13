@@ -52,3 +52,13 @@ node scripts/export-public-usage.js "$export_dir/wrangler.json" "$export_dir/usa
 ```
 
 The offline exporter checks the independently versioned [public usage schema](../protocol/public-usage-v1.schema.json) and produces 12 consecutive UTC ISO weeks ending at the latest closed week. Earlier missing slots remain explicit. The latest closed week must have a materialised result, which can report insufficient contributors. An invalid input or missing latest week fails before writing. The exporter exclusively creates a new file, so retries cannot replace an existing snapshot. Review the export before handing it to the site operator. Keep the last approved site snapshot when export or verification fails.
+
+### Automated weekly snapshot publication
+
+Once first-publication approval is recorded, `.github/workflows/publish-usage-snapshot.yml` automates the same read-only weekly export every Tuesday at `05:00 UTC` (and on manual `workflow_dispatch`):
+
+1. Queries only `scripts/select-public-usage.sql` against the dedicated D1 database via the Cloudflare D1 query API and validates the output with `buildPublicUsageSnapshot`.
+2. Skips publishing when the 12-week window and statuses have not materially changed (ignoring `generated_at`-only refreshes).
+3. Commits and pushes only `usage.snapshot.json` to the orphan `usage-public` branch, waits until `raw.githubusercontent.com` serves the new snapshot, and triggers a Cloudflare Pages rebuild of `release-docs`.
+
+Configure three GitHub Actions secrets on `pipelineframework-census` using a scoped Cloudflare API token (`D1: Read` and `Cloudflare Pages: Edit` only): `CLOUDFLARE_ACCOUNT_ID`, `CENSUS_D1_DATABASE_ID`, and `CLOUDFLARE_API_TOKEN`.
