@@ -1,0 +1,91 @@
+name: Publish weekly public usage snapshot
+
+on:
+  schedule:
+    # Runs Tuesdays at 05:00 UTC, safely after D1's daily 03:17 UTC weekly aggregation cron.
+    - cron: '0 5 * * 2'
+  workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: 'Trigger a Cloudflare Pages release-docs rebuild even if weekly data did not change'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-usage-snapshot
+  cancel-in-progress: false
+
+env:
+  TPF_CENSUS_ENABLED: 'false'
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Fetch previous published snapshot (if present)
+        run: |
+          if git fetch origin refs/heads/usage-public:refs/remotes/origin/usage-public --depth=1 2>/dev/null; then
+            git show refs/remotes/origin/usage-public:usage.snapshot.json > "$RUNNER_TEMP/previous.json" || true
+          fi
+
+      - name: Export and validate latest closed weekly snapshot
+        id: export
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CENSUS_D1_DATABASE_ID: ${{ secrets.CENSUS_D1_DATABASE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node scripts/refresh-public-usage.js export \
+            --output "$RUNNER_TEMP/usage.snapshot.json" \
+            --previous "$RUNNER_TEMP/previous.json"
+
+      - name: Publish updated usage.snapshot.json to usage-public
+        if: steps.export.outputs.changed == 'true'
+        env:
+          LATEST_WEEK: ${{ steps.export.outputs.latest_complete_week }}
+        run: |
+          WORKTREE="$RUNNER_TEMP/usage-public"
+          if git rev-parse --verify refs/remotes/origin/usage-public >/dev/null 2>&1; then
+            git worktree add -B usage-public "$WORKTREE" refs/remotes/origin/usage-public
+          else
+            git worktree add --orphan -b usage-public "$WORKTREE"
+          fi
+          cp "$RUNNER_TEMP/usage.snapshot.json" "$WORKTREE/usage.snapshot.json"
+          git -C "$WORKTREE" config user.name "github-actions[bot]"
+          git -C "$WORKTREE" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$WORKTREE" add usage.snapshot.json
+          git -C "$WORKTREE" commit -m "chore(usage): publish public usage snapshot for week ${LATEST_WEEK}"
+          git -C "$WORKTREE" push origin usage-public
+          git worktree remove --force "$WORKTREE"
+
+      - name: Wait for raw GitHub snapshot propagation
+        if: steps.export.outputs.changed == 'true' || steps.export.outputs.deploy_needed == 'true'
+        run: node scripts/refresh-public-usage.js wait --expected "$RUNNER_TEMP/usage.snapshot.json"
+
+      - name: Trigger Cloudflare Pages release-docs rebuild
+        if: steps.export.outputs.deploy_needed == 'true' || inputs.force_rebuild == true
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PAGES_PROJECT: pipelineframework
+          PAGES_BRANCH: release-docs
+        run: node scripts/refresh-public-usage.js deploy
