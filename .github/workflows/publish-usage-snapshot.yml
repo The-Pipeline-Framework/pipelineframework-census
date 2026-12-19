@@ -2,8 +2,9 @@ name: Publish weekly public usage snapshot
 
 on:
   schedule:
-    # Runs Tuesdays at 05:00 UTC, safely after D1's daily 03:17 UTC weekly aggregation cron.
-    - cron: '0 5 * * 2'
+    # Primary Tuesday 03:17 UTC dispatch comes directly from the Cloudflare Worker cron.
+    # This Wednesday off-peak schedule is an idempotent fallback if GitHub had a transient outage.
+    - cron: '37 4 * * 3'
   workflow_dispatch:
     inputs:
       force_rebuild:

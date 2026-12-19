@@ -228,3 +228,89 @@ test('an empty weekly sample stays missing and an oversized sample fails closed'
   await assert.rejects(scheduled(), /Weekly statistics observation limit exceeded/);
   assert.equal(weeklyRows(db).length, 0);
 });
+
+test('worker cron dispatches snapshot workflow once when a new week is materialised', async () => {
+  const db = new D1();
+  const calls = [];
+  const fakeFetch = async (url, init) => {
+    calls.push({ url, init });
+    return new Response(null, { status: 204 });
+  };
+
+  // Empty week does not dispatch.
+  await createWorker(() => weeklyClose, fakeFetch).scheduled({}, { ...weeklyEnv(db), GITHUB_DISPATCH_TOKEN: 'gh-secret' });
+  assert.equal(calls.length, 0);
+
+  // Materialising a new week without a token stays quiet.
+  await ingest(db, event({ observed_at: weeklyStart }), weeklyStart);
+  await createWorker(() => weeklyClose, fakeFetch).scheduled({}, weeklyEnv(db));
+  assert.equal(calls.length, 0);
+
+  // Re-running on an already materialised week does not dispatch even with a token.
+  await createWorker(() => new Date('2026-11-11T03:17:00Z'), fakeFetch).scheduled({}, { ...weeklyEnv(db), GITHUB_DISPATCH_TOKEN: 'gh-secret' });
+  assert.equal(calls.length, 0);
+
+  // Next week closes and materialises -> dispatches workflow_dispatch once.
+  const nextWeekStart = '2026-11-09';
+  const nextWeekClose = new Date('2026-11-17T03:17:45Z');
+  await ingest(db, event({ observed_at: nextWeekStart }), nextWeekStart);
+  await createWorker(() => nextWeekClose, fakeFetch).scheduled({}, { ...weeklyEnv(db), GITHUB_DISPATCH_TOKEN: 'gh-secret' });
+  assert.equal(calls.length, 1);
+  assert.equal(
+    calls[0].url,
+    'https://api.github.com/repos/The-Pipeline-Framework/pipelineframework-census/actions/workflows/publish-usage-snapshot.yml/dispatches'
+  );
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer gh-secret');
+  assert.equal(calls[0].init.headers['User-Agent'], 'pipelineframework-census-worker');
+  assert.equal(calls[0].init.body, JSON.stringify({ ref: 'main' }));
+
+  // Subsequent day for the same week does not dispatch again.
+  await createWorker(() => new Date('2026-11-18T03:17:45Z'), fakeFetch).scheduled({}, { ...weeklyEnv(db), GITHUB_DISPATCH_TOKEN: 'gh-secret' });
+  assert.equal(calls.length, 1);
+
+  // Non-2xx GitHub response throws without leaking the token.
+  const thirdWeekStart = '2026-11-16';
+  const thirdWeekClose = new Date('2026-11-24T03:17:45Z');
+  await ingest(db, event({ observed_at: thirdWeekStart }), thirdWeekStart);
+  await assert.rejects(
+    createWorker(() => thirdWeekClose, async () => new Response('forbidden', { status: 403 }))
+      .scheduled({}, { ...weeklyEnv(db), GITHUB_DISPATCH_TOKEN: 'secret-token-value' }),
+    error => /HTTP 403/.test(error.message) && !error.message.includes('secret-token-value')
+  );
+});
+
+test('worker cron honours Cloudflare D1 meta.changes on overlapping weekly inserts', async () => {
+  const sample = event({ observed_at: weeklyStart });
+  const row = {
+    installation_id: sample.installation_id,
+    application_instance_id: sample.application_instance_id,
+    observed_at: weeklyStart,
+    snapshot_json: JSON.stringify(sample)
+  };
+  const d1WithChanges = changes => ({
+    async batch() { return []; },
+    prepare(query) {
+      const api = {
+        bind() { return api; },
+        async first() { return null; },
+        async all() { return { results: query.includes('FROM observations') ? [row] : [] }; },
+        async run() { return { success: true, meta: { changes } }; }
+      };
+      return api;
+    }
+  });
+
+  const calls = [];
+  const fakeFetch = async url => { calls.push(url); return new Response(null, { status: 204 }); };
+
+  // Overlapping insert returns meta.changes=0 -> no duplicate dispatch.
+  await createWorker(() => weeklyClose, fakeFetch)
+    .scheduled({}, { ...weeklyEnv(d1WithChanges(0)), GITHUB_DISPATCH_TOKEN: 'gh-secret' });
+  assert.equal(calls.length, 0);
+
+  // Fresh D1 insert returns meta.changes=1 -> dispatches once.
+  await createWorker(() => weeklyClose, fakeFetch)
+    .scheduled({}, { ...weeklyEnv(d1WithChanges(1)), GITHUB_DISPATCH_TOKEN: 'gh-secret' });
+  assert.equal(calls.length, 1);
+});

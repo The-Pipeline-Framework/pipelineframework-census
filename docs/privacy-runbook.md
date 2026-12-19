@@ -55,10 +55,12 @@ The offline exporter checks the independently versioned [public usage schema](..
 
 ### Automated weekly snapshot publication
 
-Once first-publication approval is recorded, `.github/workflows/publish-usage-snapshot.yml` automates the same read-only weekly export every Tuesday at `05:00 UTC` (and on manual `workflow_dispatch`):
+Once first-publication approval is recorded, the Worker's daily `03:17 UTC` cron automatically triggers `.github/workflows/publish-usage-snapshot.yml` via GitHub's `workflow_dispatch` API immediately after materialising a new weekly row in `public_weekly_statistics` (requiring optional Worker secret `GITHUB_DISPATCH_TOKEN`, a fine-grained PAT scoped solely to `Actions: Write` on `pipelineframework-census`). A Wednesday `04:37 UTC` schedule remains as an idempotent fallback if GitHub experienced a transient outage on Tuesday.
+
+The workflow:
 
 1. Queries only `scripts/select-public-usage.sql` against the dedicated D1 database via the Cloudflare D1 query API and validates the output with `buildPublicUsageSnapshot`.
 2. Skips publishing when the 12-week window and statuses have not materially changed (ignoring `generated_at`-only refreshes).
 3. Commits and pushes only `usage.snapshot.json` to the orphan `usage-public` branch, waits until `raw.githubusercontent.com` serves the new snapshot, and triggers a Cloudflare Pages rebuild of `release-docs`.
 
-Configure three GitHub Actions secrets on `pipelineframework-census` using a scoped Cloudflare API token (`D1: Read` and `Cloudflare Pages: Edit` only): `CLOUDFLARE_ACCOUNT_ID`, `CENSUS_D1_DATABASE_ID`, and `CLOUDFLARE_API_TOKEN`.
+Configure three GitHub Actions secrets on `pipelineframework-census` using a scoped Cloudflare API token (`D1: Read` and `Cloudflare Pages: Edit` only): `CLOUDFLARE_ACCOUNT_ID`, `CENSUS_D1_DATABASE_ID`, and `CLOUDFLARE_API_TOKEN`, plus the Worker secret `GITHUB_DISPATCH_TOKEN` on `pipelineframework-census`.

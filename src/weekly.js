@@ -4,20 +4,20 @@ import { isUtcMonday, latestCompleteWeek, shiftUtcDay } from './weeks.js';
 const OBSERVATION_LIMIT = 5000;
 
 export async function aggregateWeekly(db, now, firstMonday) {
-  if (firstMonday === undefined || firstMonday === '') return;
+  if (firstMonday === undefined || firstMonday === '') return { materialized: false };
   if (!isUtcMonday(firstMonday)) throw new Error('PUBLIC_WEEKLY_FIRST_MONDAY must be a UTC Monday');
 
   const week_start = latestCompleteWeek(now);
-  if (week_start < firstMonday) return;
+  if (week_start < firstMonday) return { materialized: false };
   const existing = await db.prepare('SELECT 1 FROM public_weekly_statistics WHERE week_start = ?').bind(week_start).first();
-  if (existing) return;
+  if (existing) return { materialized: false };
 
   const { results } = await db.prepare(`SELECT installation_id, application_instance_id, observed_at, snapshot_json
     FROM observations WHERE observed_at >= ? AND observed_at < ? LIMIT ?`)
     .bind(week_start, shiftUtcDay(week_start, 7), OBSERVATION_LIMIT + 1).all();
   // The extra row distinguishes an exactly full sample from an incomplete one.
   if (results.length > OBSERVATION_LIMIT) throw new Error('Weekly statistics observation limit exceeded');
-  if (results.length === 0) return;
+  if (results.length === 0) return { materialized: false };
 
   const latest = new Map();
   for (const row of results) {
@@ -56,6 +56,10 @@ export async function aggregateWeekly(db, now, firstMonday) {
     };
   }
 
-  await db.prepare('INSERT OR IGNORE INTO public_weekly_statistics VALUES (?, ?, ?)')
+  const result = await db.prepare('INSERT OR IGNORE INTO public_weekly_statistics VALUES (?, ?, ?)')
     .bind(week_start, now.toISOString(), JSON.stringify(week)).run();
+  const changes = result?.meta?.changes ?? result?.changes ?? 1;
+  return changes > 0
+    ? { materialized: true, week_start, status: week.status }
+    : { materialized: false };
 }
