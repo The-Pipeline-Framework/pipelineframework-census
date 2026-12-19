@@ -279,3 +279,38 @@ test('worker cron dispatches snapshot workflow once when a new week is materiali
     error => /HTTP 403/.test(error.message) && !error.message.includes('secret-token-value')
   );
 });
+
+test('worker cron honours Cloudflare D1 meta.changes on overlapping weekly inserts', async () => {
+  const sample = event({ observed_at: weeklyStart });
+  const row = {
+    installation_id: sample.installation_id,
+    application_instance_id: sample.application_instance_id,
+    observed_at: weeklyStart,
+    snapshot_json: JSON.stringify(sample)
+  };
+  const d1WithChanges = changes => ({
+    async batch() { return []; },
+    prepare(query) {
+      const api = {
+        bind() { return api; },
+        async first() { return null; },
+        async all() { return { results: query.includes('FROM observations') ? [row] : [] }; },
+        async run() { return { success: true, meta: { changes } }; }
+      };
+      return api;
+    }
+  });
+
+  const calls = [];
+  const fakeFetch = async url => { calls.push(url); return new Response(null, { status: 204 }); };
+
+  // Overlapping insert returns meta.changes=0 -> no duplicate dispatch.
+  await createWorker(() => weeklyClose, fakeFetch)
+    .scheduled({}, { ...weeklyEnv(d1WithChanges(0)), GITHUB_DISPATCH_TOKEN: 'gh-secret' });
+  assert.equal(calls.length, 0);
+
+  // Fresh D1 insert returns meta.changes=1 -> dispatches once.
+  await createWorker(() => weeklyClose, fakeFetch)
+    .scheduled({}, { ...weeklyEnv(d1WithChanges(1)), GITHUB_DISPATCH_TOKEN: 'gh-secret' });
+  assert.equal(calls.length, 1);
+});
