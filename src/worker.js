@@ -2,8 +2,9 @@ import { boundedJson, validObservation } from './protocol.js';
 import { ingest, prune } from './store.js';
 import { aggregate } from './aggregate.js';
 import { aggregateWeekly } from './weekly.js';
+import { triggerSnapshotWorkflow } from './dispatch.js';
 const response = status => new Response(null, { status, headers: { 'cache-control': 'no-store' } });
-export function createWorker(clock = () => new Date()) {
+export function createWorker(clock = () => new Date(), fetchImpl = fetch) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -32,7 +33,10 @@ export function createWorker(clock = () => new Date()) {
       await prune(env.CENSUS_DB, now);
       if (env.PUBLIC_STATISTICS_ENABLED !== 'true') return;
       await aggregate(env.CENSUS_DB, now);
-      await aggregateWeekly(env.CENSUS_DB, now, env.PUBLIC_WEEKLY_FIRST_MONDAY);
+      const weekly = await aggregateWeekly(env.CENSUS_DB, now, env.PUBLIC_WEEKLY_FIRST_MONDAY);
+      if (weekly.materialized && env.GITHUB_DISPATCH_TOKEN) {
+        await triggerSnapshotWorkflow({ token: env.GITHUB_DISPATCH_TOKEN, fetchImpl });
+      }
     }
   };
 }
