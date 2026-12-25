@@ -49,21 +49,30 @@ async function runExport(options) {
       weekStart
     })
   });
+  const previousPath = options.get('previous');
+  const previousRaw = previousPath && existsSync(previousPath) ? readFileSync(previousPath, 'utf8') : '';
   if (resolved.skipped) {
+    let deployNeeded = false;
+    if (previousRaw.trim().length > 0) {
+      let previousSnapshot;
+      try { previousSnapshot = JSON.parse(previousRaw); } catch { /* ignore invalid previous snapshot */ }
+      if (previousSnapshot && !(await isSnapshotDeployed({ snapshot: previousSnapshot }))) {
+        writeFileSync(outputPath, `${JSON.stringify(previousSnapshot, null, 2)}\n`, { flag: 'wx' });
+        deployNeeded = true;
+      }
+    }
     writeGithubOutput({
       changed: false,
-      deploy_needed: false,
+      deploy_needed: deployNeeded,
       latest_complete_week: resolved.latest_complete_week,
       latest_status: 'missing'
     });
     console.log(
-      `Skipped week ${resolved.latest_complete_week} (no observations recorded; keeping previous snapshot)`
+      `Skipped week ${resolved.latest_complete_week} (no observations recorded; keeping previous snapshot, deploy_needed=${deployNeeded})`
     );
     return;
   }
   const snapshot = resolved.snapshot;
-  const previousPath = options.get('previous');
-  const previousRaw = previousPath && existsSync(previousPath) ? readFileSync(previousPath, 'utf8') : '';
   const changed = hasMaterialUsageChange(previousRaw, snapshot);
   const snapshotToPublish = changed ? snapshot : JSON.parse(previousRaw);
   const deployNeeded = changed || !(await isSnapshotDeployed({ snapshot: snapshotToPublish }));
