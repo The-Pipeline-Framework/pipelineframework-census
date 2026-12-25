@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { buildPublicUsageSnapshot } from './public-usage-export.js';
+import { latestCompleteWeek, shiftUtcDay } from './weeks.js';
 
 const ACCOUNT_ID_RE = /^[a-f0-9]{32}$/i;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -27,12 +29,13 @@ function formatCloudflareErrors(body) {
   return body.errors.map(err => `${err?.code ?? 'err'}: ${err?.message ?? 'unknown'}`).join('; ');
 }
 
-export async function queryPublicWeeklyStatistics({ accountId, databaseId, apiToken, sql, fetchImpl = fetch }) {
+export async function queryPublicWeeklyStatistics({ accountId, databaseId, apiToken, sql, params, fetchImpl = fetch }) {
   const validAccount = requireMatch(accountId, ACCOUNT_ID_RE, 'Cloudflare account ID');
   const validDatabase = requireMatch(databaseId, UUID_RE, 'D1 database ID');
   const token = requireToken(apiToken, 'Cloudflare API token');
   const query = requireToken(sql, 'SQL query');
 
+  const payload = Array.isArray(params) && params.length > 0 ? { sql: query, params } : { sql: query };
   const url = `https://api.cloudflare.com/client/v4/accounts/${validAccount}/d1/database/${validDatabase}/query`;
   const response = await fetchImpl(url, {
     method: 'POST',
@@ -40,7 +43,7 @@ export async function queryPublicWeeklyStatistics({ accountId, databaseId, apiTo
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify({ sql: query }),
+    body: JSON.stringify(payload),
     redirect: 'error',
     signal: AbortSignal.timeout(15_000)
   });
@@ -55,6 +58,39 @@ export async function queryPublicWeeklyStatistics({ accountId, databaseId, apiTo
     throw new Error(`Cloudflare D1 query failed (HTTP ${response.status}): ${formatCloudflareErrors(body)}`);
   }
   return body.result;
+}
+
+export async function queryWeekObservationCount({ accountId, databaseId, apiToken, weekStart, fetchImpl = fetch }) {
+  const result = await queryPublicWeeklyStatistics({
+    accountId,
+    databaseId,
+    apiToken,
+    sql: 'SELECT COUNT(*) AS count FROM observations WHERE observed_at >= ? AND observed_at < ?;',
+    params: [weekStart, shiftUtcDay(weekStart, 7)],
+    fetchImpl
+  });
+  const count = Number(result?.[0]?.results?.[0]?.count);
+  if (!Number.isInteger(count) || count < 0) {
+    throw new Error('Unexpected observation count result from Cloudflare D1');
+  }
+  return count;
+}
+
+export async function resolveWeeklyExport({ queryResult, now = new Date(), checkObservationCount }) {
+  try {
+    return { skipped: false, snapshot: buildPublicUsageSnapshot(queryResult, now) };
+  } catch (error) {
+    if (error.message !== 'Latest closed week has not been materialised' &&
+        error.message !== 'No materialised weeks in the current export window') {
+      throw error;
+    }
+    const latest = latestCompleteWeek(now);
+    const count = await checkObservationCount(latest);
+    if (count === 0) {
+      return { skipped: true, reason: 'empty_week', latest_complete_week: latest };
+    }
+    throw error;
+  }
 }
 
 export function hasMaterialUsageChange(previousRaw, nextSnapshot) {
