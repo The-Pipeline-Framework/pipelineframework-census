@@ -1,9 +1,10 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { buildPublicUsageSnapshot } from '../src/public-usage-export.js';
 import {
   hasMaterialUsageChange,
   isSnapshotDeployed,
   queryPublicWeeklyStatistics,
+  queryWeekObservationCount,
+  resolveWeeklyExport,
   triggerPagesBranchDeployment,
   waitForPublishedSnapshot
 } from '../src/public-usage-refresh.js';
@@ -39,7 +40,28 @@ async function runExport(options) {
     apiToken: process.env.CLOUDFLARE_API_TOKEN,
     sql
   });
-  const snapshot = buildPublicUsageSnapshot(queryResult);
+  const resolved = await resolveWeeklyExport({
+    queryResult,
+    checkObservationCount: weekStart => queryWeekObservationCount({
+      accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
+      databaseId: process.env.CENSUS_D1_DATABASE_ID,
+      apiToken: process.env.CLOUDFLARE_API_TOKEN,
+      weekStart
+    })
+  });
+  if (resolved.skipped) {
+    writeGithubOutput({
+      changed: false,
+      deploy_needed: false,
+      latest_complete_week: resolved.latest_complete_week,
+      latest_status: 'missing'
+    });
+    console.log(
+      `Skipped week ${resolved.latest_complete_week} (no observations recorded; keeping previous snapshot)`
+    );
+    return;
+  }
+  const snapshot = resolved.snapshot;
   const previousPath = options.get('previous');
   const previousRaw = previousPath && existsSync(previousPath) ? readFileSync(previousPath, 'utf8') : '';
   const changed = hasMaterialUsageChange(previousRaw, snapshot);

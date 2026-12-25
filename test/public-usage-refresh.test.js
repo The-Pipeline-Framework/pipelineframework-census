@@ -4,6 +4,8 @@ import {
   hasMaterialUsageChange,
   isSnapshotDeployed,
   queryPublicWeeklyStatistics,
+  queryWeekObservationCount,
+  resolveWeeklyExport,
   snapshotAssetHash,
   triggerPagesBranchDeployment,
   waitForPublishedSnapshot
@@ -150,4 +152,57 @@ test('triggerPagesBranchDeployment posts multipart branch form for release-docs'
   assert.equal(captured.init.body instanceof FormData, true);
   assert.equal(captured.init.body.get('branch'), 'release-docs');
   assert.equal(result.id, 'dep-123');
+});
+
+test('queryWeekObservationCount queries parameterized 7-day UTC window', async () => {
+  let capturedBody;
+  const count = await queryWeekObservationCount({
+    accountId: ACCOUNT_ID,
+    databaseId: DATABASE_ID,
+    apiToken: 'test-token',
+    weekStart: '2026-12-14',
+    fetchImpl: async (_url, init) => {
+      capturedBody = JSON.parse(init.body);
+      return new Response(JSON.stringify({
+        success: true,
+        result: [{ success: true, results: [{ count: 0 }] }]
+      }), { status: 200 });
+    }
+  });
+  assert.equal(count, 0);
+  assert.deepEqual(capturedBody.params, ['2026-12-14', '2026-12-21']);
+});
+
+test('resolveWeeklyExport skips empty unmaterialised weeks and fails on non-empty missed weeks', async () => {
+  const now = new Date('2026-12-23T11:46:36.000Z');
+  const staleQuery = [{
+    success: true,
+    results: [{
+      week_start: '2026-12-07',
+      statistics_json: JSON.stringify({ week_start: '2026-12-07', status: 'insufficient_contributors' })
+    }]
+  }];
+
+  const skipped = await resolveWeeklyExport({
+    queryResult: staleQuery,
+    now,
+    checkObservationCount: async week => {
+      assert.equal(week, '2026-12-14');
+      return 0;
+    }
+  });
+  assert.deepEqual(skipped, {
+    skipped: true,
+    reason: 'empty_week',
+    latest_complete_week: '2026-12-14'
+  });
+
+  await assert.rejects(
+    resolveWeeklyExport({
+      queryResult: staleQuery,
+      now,
+      checkObservationCount: async () => 5
+    }),
+    /Latest closed week has not been materialised/
+  );
 });
